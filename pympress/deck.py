@@ -140,15 +140,14 @@ class Overview(builder.Builder):
     def create_drawing_areas(self):
         """ Build DrawingArea and AspectFrame elements to display later on
         """
-        num_pages = self.pages_number() if self.all_pages or not self.has_labels() else len(self.get_last_label_pages())
-        num_pages = max(0, num_pages)
-        pages = list(self.get_last_label_pages() if not self.all_pages and self.has_labels() else range(num_pages))
+        pages = list(self.get_last_label_pages() if not self.all_pages and self.has_labels()
+                     else range(max(0, self.pages_number())))
         self.grid_size = (len(pages), 1)
 
         # Always keep the first drawing area as it is used to provide surfaces in the cache
         deck0_frame = self.deck0.get_parent()
-        for child in list(self.deck_grid.get_children()):
-            if child != deck0_frame:
+        for child in self.deck_grid.get_children():
+            if child is not deck0_frame:
                 self.deck_grid.remove(child)
 
         self.deck_da_list = [self.deck0]
@@ -222,9 +221,9 @@ class Overview(builder.Builder):
                 self.deck_grid.remove(frame)
 
             # Always keep the first drawing area as it is used to provide surfaces in the cache
-            for row in range(rows, self.grid_size[0]):
+            for row in reversed(range(rows, self.grid_size[0])):
                 self.deck_grid.remove_row(row)
-            for col in range(cols, self.grid_size[1]):
+            for col in reversed(range(cols, self.grid_size[1])):
                 self.deck_grid.remove_column(col)
 
             for num, frame in enumerate(frames[1:], 1):
