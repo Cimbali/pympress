@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      # Majors still get their own PR, so breaking changes stay reviewable.
+      actions:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
