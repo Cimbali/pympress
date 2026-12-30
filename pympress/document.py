@@ -69,6 +69,23 @@ def get_extension(mime_type):
             return ext
 
 
+def _video_filename(filename, media_type='video/*'):
+    """Decode local file URIs used for linked videos, preserving ordinary filenames."""
+    if not filename.lower().startswith('file:///'):
+        return filename
+
+    uri_path = urlsplit(filename).path
+    if uri_path.startswith('//'):
+        return filename
+    path = url2pathname(uri_path)
+    if path.startswith(('//', '\\\\')):
+        return filename
+
+    # Poppler may omit the MIME type for external renditions.
+    media_type = media_type or mimetypes.guess_type(path)[0] or ''
+    return path if media_type.lower().startswith('video/') else filename
+
+
 class PdfPage(enum.IntEnum):
     """ Represents the part of a PDF page that we want to draw.
     """
@@ -310,7 +327,7 @@ class Page(object):
                 continue
             elif annot_type == Poppler.AnnotType.MOVIE:
                 movie = annotation.annot.get_movie()
-                filepath = self.parent.get_full_path(movie.get_filename())
+                filepath = self.parent.get_full_path(_video_filename(movie.get_filename()))
                 if not filepath:
                     logger.error(_("Pympress can not find file ") + movie.get_filename())
                     continue
@@ -493,7 +510,8 @@ class Page(object):
                     logger.error(_("Pympress can not extract embedded media"))
                     return None
             else:
-                filename = self.parent.get_full_path(media.get_filename())
+                linked = _video_filename(media.get_filename(), media.get_mime_type())
+                filename = self.parent.get_full_path(linked)
                 if not filename:
                     logger.error(_("Pympress can not find file ") + media.get_filename())
                     return None
