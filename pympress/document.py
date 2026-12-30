@@ -400,18 +400,18 @@ class Page(object):
             if dest_type == Poppler.DestType.NAMED:
                 dest = self.parent.doc.find_dest(action.goto_dest.dest.named_dest)
                 if dest:
-                    return Link.build_closure(self.parent.goto_page, dest.page_num - 1)
+                    return Link.build_closure(self.parent.goto_document_page, dest.page_num - 1)
                 else:
                     warning = _('Unrecognized named destination: ') + str(action.goto_dest.dest.named_dest)
             elif dest_type != Poppler.DestType.UNKNOWN:
-                return Link.build_closure(self.parent.goto_page, action.goto_dest.dest.page_num - 1)
+                return Link.build_closure(self.parent.goto_document_page, action.goto_dest.dest.page_num - 1)
 
         elif link_type == Poppler.ActionType.NAMED:
             dest_name = action.named.named_dest
             dest = self.parent.doc.find_dest(dest_name)
 
             if dest:
-                return Link.build_closure(self.parent.goto_page, dest.page_num)
+                return Link.build_closure(self.parent.goto_document_page, dest.page_num - 1)
             elif dest_name == "GoBack":
                 return self.parent.goto_prev_hist
             elif dest_name == "GoForward":
@@ -997,6 +997,16 @@ class Document(object):
             return
 
         self.page_labels = [self.doc_page_labels[page] for page, note in self.notes_mapping]
+
+
+    def goto_document_page(self, number):
+        """ Follow a PDF link using the notes layout active at click time. """
+        if self.notes_mapping is not None:
+            for slide, (page, notes) in enumerate(self.notes_mapping):
+                if number == page or number == notes:
+                    return self.goto_page(slide)
+
+        return self.goto_page(number)
 
 
     def page(self, number):
