@@ -504,6 +504,8 @@ class Zoom(object):
     zoom_points = None
     scale = 1.
     shift = (0, 0)
+    #: `float` largest zoom factor, which also bounds the smallest selectable box
+    max_scale = 25.
 
     #: :class:`~Gtk.Box` in the Presenter window, used to reliably set cursors.
     p_central = None
@@ -581,7 +583,11 @@ class Zoom(object):
         ww, wh = widget.get_allocated_width(), widget.get_allocated_height()
         ex, ey = event.get_coords()
 
-        return ((ex / ww - self.shift[0]) / self.scale, (ey / wh - self.shift[1]) / self.scale)
+        ex = max(0.0, min(float(ww), ex))
+        ey = max(0.0, min(float(wh), ey))
+        sx = (ex / ww - self.shift[0]) / self.scale
+        sy = (ey / wh - self.shift[1]) / self.scale
+        return (max(0.0, min(1.0, sx)), max(0.0, min(1.0, sy)))
 
 
     def get_matrix(self, ww, wh):
@@ -643,16 +649,18 @@ class Zoom(object):
             ymin, ymax = sorted(p[1] for p in self.zoom_points)
             self.zoom_points = None
 
-            try:
-                # zoom by dimension less zoomed, to fit box while maintaining aspect ratio
-                self.scale = 1. / max(ymax - ymin, xmax - xmin)
+            # zoom by dimension less zoomed, to fit box while maintaining aspect ratio, capped at max_scale
+            self.scale = 1. / max(1. / self.max_scale, ymax - ymin, xmax - xmin)
 
-                # make center of drawn rectangle the center of the zoomed slide
-                self.shift = (.5 - self.scale * (xmin + xmax) / 2,
-                              .5 - self.scale * (ymin + ymax) / 2)
-            except ZeroDivisionError:
-                self.scale = 1.
-                self.shift = (0, 0)
+            # make center of drawn rectangle the center of the zoomed slide
+            shift_x = .5 - self.scale * (xmin + xmax) / 2
+            shift_y = .5 - self.scale * (ymin + ymax) / 2
+
+            # Clamp shift so slide edges never pull away from screen edges (no black void)
+            self.shift = (
+                min(0.0, max(1.0 - self.scale, shift_x)),
+                min(0.0, max(1.0 - self.scale, shift_y)),
+            )
 
             # stop drawing rectangles and reset cursor (NB don't use window, this bugs)
             Cursor.set_cursor(self.p_central)
