@@ -24,23 +24,25 @@
 """
 
 import logging
-logger = logging.getLogger(__name__)
-
+import re
 import time
 
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, GLib
 
+logger = logging.getLogger(__name__)
+
 
 class TimeLabelColorer(object):
     """ Manage the colors of a label with a set of colors between which to fade, based on how much time remains.
 
-    Times are given in seconds (<0 has run out of time). In between timestamps the color will interpolated linearly,
-    outside of the intervals the closest color will be used.
+    Configured times are relative to the estimated end of the talk. Each range fades from the
+    previous color to the next, keeping the latter until the following range starts.
 
     Args:
         label_time (:class:`Gtk.Label`): the label where the talk time is displayed
+        config (:class:`~pympress.config.Config`): configuration containing the timer settings
     """
 
     #: The :class:`Gtk.Label` whose colors need updating
@@ -52,11 +54,12 @@ class TimeLabelColorer(object):
     #: :class:`~Gtk.CssProvider` affecting the style context of the labels
     color_override = None
 
-    #: `list` of tuples (`int`, :class:`~Gdk.RGBA`), which are the desired colors at the corresponding timestamps.
-    #: Sorted on the timestamps.
-    color_map = []
+    #: List of (start, end, target color) transitions in chronological order.
+    color_map = None
+    #: List of (start, end) intervals in which the timer blinks.
+    blink_ranges = None
 
-    def __init__(self, label_time):
+    def __init__(self, label_time, config):
         self.label_time = label_time
 
         style_context = self.label_time.get_style_context()
@@ -64,16 +67,51 @@ class TimeLabelColorer(object):
         style_context.add_provider(self.color_override, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
 
         self.label_color_default = self.load_color_from_css(style_context)
-        label_color_ett_reached = self.load_color_from_css(style_context, "ett-reached")
-        label_color_ett_info = self.load_color_from_css(style_context, "ett-info")
-        label_color_ett_warn = self.load_color_from_css(style_context, "ett-warn")
+        self.color_map = []
+        for key, css_class in [('green', 'ett-reached'), ('orange', 'ett-info'), ('red', 'ett-warn')]:
+            value = config.get('talk-time', key, raw=True)
+            if not value:
+                continue
+            try:
+                start, end = self.parse_range(value)
+                if self.color_map and start < self.color_map[-1][1]:
+                    raise ValueError
+            except ValueError:
+                logger.warning('Ignoring invalid or overlapping talk-time.%s range "%s"', key, value)
+                continue
+            self.color_map.append((start, end, self.load_color_from_css(style_context, css_class)))
 
-        self.color_map = [
-            ( 300, self.label_color_default),
-            (   0, label_color_ett_reached),
-            (-150, label_color_ett_info),
-            (-300, label_color_ett_warn)
-        ]
+        self.blink_ranges = []
+        for value in config.get('talk-time', 'blink', raw=True).split(','):
+            if not value.strip():
+                continue
+            try:
+                start, end = self.parse_range(value)
+                if start == end:
+                    raise ValueError
+                self.blink_ranges.append((start, end))
+            except ValueError:
+                logger.warning('Ignoring invalid talk-time.blink range "%s"', value)
+
+
+    @staticmethod
+    def parse_range(value):
+        """ Parse an offset or a range of offsets relative to the estimated end, in seconds.
+        """
+        def seconds(text):
+            match = re.fullmatch(r'([+-]?)([0-9]{1,18})(?::([0-5][0-9]))?', text.strip())
+            if not match:
+                raise ValueError
+            sign, number, rest = match.groups()
+            total = int(number) if rest is None else int(number) * 60 + int(rest)
+            return -total if sign == '-' else total
+
+        first, separator, last = value.partition(' to ')
+        start = seconds(first)
+        end = seconds(last) if separator else start
+        if end < start:
+            raise ValueError
+        return start, end
 
 
     def load_color_from_css(self, style_context, class_name = None):
@@ -102,6 +140,7 @@ class TimeLabelColorer(object):
     def default_color(self):
         """ Forces to reset the default colors on the label.
         """
+        self.label_time.get_style_context().remove_class("time-warn")
         self.color_override.load_from_data(''.encode('ascii'))
 
 
@@ -111,29 +150,26 @@ class TimeLabelColorer(object):
         Args:
             remaining (`int`): Remaining time until estimated talk time is reached, in seconds.
         """
-        if (remaining <= 0 and remaining > -5) or (remaining <= -300 and remaining > -310):
+        offset = -remaining
+        if any(start <= offset < end for start, end in self.blink_ranges):
             self.label_time.get_style_context().add_class("time-warn")
         else:
             self.label_time.get_style_context().remove_class("time-warn")
 
-        prev_time, prev_color = None, None
+        if not self.color_map:
+            return
 
-        for timestamp, color in self.color_map:
-            if remaining >= timestamp:
+        color = self.label_color_default.to_string()
+        for start, end, target in self.color_map:
+            if offset < start:
                 break
-            prev_time, prev_color = (timestamp, color)
+            if offset < end:
+                position = (offset - start) / (end - start)
+                color = 'mix({}, {}, {})'.format(color, target.to_string(), position)
+                break
+            color = target.to_string()
 
-        else:
-            # if remaining < all timestamps, use only last color
-            prev_color = None
-
-        if prev_color:
-            position = (remaining - prev_time) / (timestamp - prev_time)
-            color_spec = '* {{color: mix({}, {}, {})}}'.format(prev_color.to_string(), color.to_string(), position)
-        else:
-            color_spec = '* {{color: {}}}'.format(color.to_string())
-
-        self.color_override.load_from_data(color_spec.encode('ascii'))
+        self.color_override.load_from_data('* {{color: {}}}'.format(color).encode('ascii'))
 
 
 class TimeCounter(object):
@@ -144,6 +180,7 @@ class TimeCounter(object):
         ett (`int`): the estimated time for the talk, in seconds.
         timing_tracker: (:class:`~pympress.extras.TimingReport`): to inform when the slides change
         autoplay: (:class:`~pympress.dialog.AutoPlay`): to adjust the timer display if we’re auto-playing/looping slides
+        config (:class:`~pympress.config.Config`): configuration containing the timer settings
     """
     #: Elapsed time :class:`~Gtk.Label`
     label_time = None
@@ -171,10 +208,10 @@ class TimeCounter(object):
     #: The :class:`~pympress.dialog.AutoPlay`, to adjust the timer display if we’re auto-playing/looping slides
     autoplay = None
 
-    def __init__(self, builder, ett, timing_tracker, autoplay):
+    def __init__(self, builder, ett, timing_tracker, autoplay, config):
         super(TimeCounter, self).__init__()
 
-        self.label_colorer = TimeLabelColorer(builder.get_object('label_time'))
+        self.label_colorer = TimeLabelColorer(builder.get_object('label_time'), config)
         self.ett = ett
         self.timing_tracker = timing_tracker
         self.autoplay = autoplay

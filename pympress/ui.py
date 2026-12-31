@@ -269,7 +269,7 @@ class UI(builder.Builder):
         self.page_number = editable_label.PageNumber(self, self.config.getboolean('presenter', 'scroll_number'))
         self.timing = dialog.TimingReport(self)
         self.autoplay = dialog.AutoPlay(self)
-        self.talk_time = talk_time.TimeCounter(self, self.est_time, self.timing, self.autoplay)
+        self.talk_time = talk_time.TimeCounter(self, self.est_time, self.timing, self.autoplay, self.config)
         self.layout_editor = dialog.LayoutEditor(self, self.config)
         self.file_watcher = extras.FileWatcher()
         self.config.register_actions(self)

@@ -20,6 +20,31 @@ The shortcuts are parsed using [`Gtk.accelerator_parse()`](https://lazka.github.
 
 This means that any value in this [list of key constants](https://lazka.github.io/pgi-docs/#Gdk-3.0/constants.html#Gdk.KEY_0) is valid (removing the initial `Gdk.KEY_` part). You can verify that this value is parsed correctly from the `Help > Shortcuts` information window.
 
+## Estimated talk time
+
+Set your planned duration in the `Time estimation` box. The `[talk-time]` section controls when the timer changes color or blinks.
+Times are relative to the estimated end of the talk. Use seconds or `mm:ss`, with a minus sign for times before the end.
+
+For example, for a 20-minute talk with a tolerance of two minutes, these settings make the timer
+reach green at 18 minutes, orange at 20 and red at 22, and blink from 19:50 until 20:10.
+
+```ini
+[talk-time]
+green = -5:00 to -2:00
+orange = -120 to 0
+red = 0 to 2:00
+blink = -10 to 10
+```
+
+- A range fades from the previous color to the new one. A single time (e.g. `red = 2:00`) changes the color immediately.
+  The timer keeps that color until the next change. Keep the green, orange and red ranges in order without overlap.
+- For `blink`, use one or more ranges separated by commas. Blinking starts at the first time and stops at the second.
+- Leave a value empty (e.g. `blink =`) to disable it. Missing entries use their defaults. Invalid ranges are ignored.
+
+By default, the timer starts fading five minutes before the estimated end. It reaches green at the end,
+orange 2:30 later and red 5:00 after the end. Blinking is independent of the colors and defaults to
+`blink = 0 to 5, 5:00 to 5:10`.
+
 ## Layouts
 
 The panes (current slide, next slide, notes, annotations, etc.) can be rearranged arbitrarily by setting the entries of the `layout` section in the configuration file.
