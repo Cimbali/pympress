@@ -55,6 +55,15 @@ if IS_WINDOWS:
     except ImportError:
         import _winreg as winreg
 
+#: Flags for SetThreadExecutionState on Windows, see :func:`~pympress.util.set_windows_keep_awake`
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
+
+#: Actions for SystemParametersInfoW on Windows, see :func:`~pympress.util.set_windows_screensaver`
+SPI_GETSCREENSAVEACTIVE = 0x0010
+SPI_SETSCREENSAVEACTIVE = 0x0011
+
 
 #: A :class:`~contextlib.ExitStack` containing all entered importlib context managers for used resources
 _opened_resources = contextlib.ExitStack()
@@ -287,6 +296,72 @@ def introspect_flag_value(flags_class, nick, fallback):
         return fallback
 
 
+def set_windows_keep_awake(keep_awake):
+    """ Prevent or allow display power-off and idle sleep on Windows, as presentation applications should.
+
+    This uses SetThreadExecutionState, whose request is tied to the calling thread and dropped when it exits.
+    It does not prevent the screensaver from starting, see :func:`~pympress.util.hard_set_screensaver`.
+
+    Args:
+        keep_awake (`bool`):  if `True`, keep the display and system awake; otherwise release that request
+    """
+    flags = ES_CONTINUOUS
+    if keep_awake:
+        flags |= ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+
+    set_state = ctypes.windll.kernel32.SetThreadExecutionState
+    set_state.argtypes = [ctypes.c_uint]
+    set_state.restype = ctypes.c_uint
+    if not set_state(flags):
+        logger.warning(_("Failed to change the thread execution state: can't prevent or allow display off and sleep"))
+
+
+def set_windows_screensaver(disabled):
+    """ Disable or restore the screen saver on Windows, for the running session only.
+
+    Uses SystemParametersInfo with fWinIni = 0, so the user profile is left alone.
+
+    Args:
+        disabled (`bool`):  if `True`, disable the screen saver; otherwise restore its initial setting
+
+    Returns:
+        `bool`: whether the screen saver setting was handled, so no hard setting is needed
+    """
+    try:
+        system_parameters_info = ctypes.windll.user32.SystemParametersInfoW
+        system_parameters_info.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        system_parameters_info.restype = ctypes.c_int
+
+        if disabled:
+            if set_windows_screensaver.was_enabled is not None:
+                return True
+
+            active = ctypes.c_int()
+            if not system_parameters_info(SPI_GETSCREENSAVEACTIVE, 0, ctypes.byref(active), 0):
+                logger.warning(_("Can not read the screen saver setting, trying hard disabling"))
+                return False
+            if active.value and not system_parameters_info(SPI_SETSCREENSAVEACTIVE, False, None, 0):
+                logger.warning(_("Can not disable the screen saver, trying hard disabling"))
+                return False
+
+            set_windows_screensaver.was_enabled = bool(active.value)
+            return True
+
+        if set_windows_screensaver.was_enabled is None:
+            return False
+
+        was_enabled, set_windows_screensaver.was_enabled = set_windows_screensaver.was_enabled, None
+        return not was_enabled or bool(system_parameters_info(SPI_SETSCREENSAVEACTIVE, True, None, 0))
+
+    except (OSError, AttributeError, ValueError):
+        logger.exception(_("Can not call SystemParametersInfo, trying hard disabling"))
+        return False
+
+
+#: remember the screen saver setting before we change it
+set_windows_screensaver.was_enabled = None
+
+
 def hard_set_screensaver(disabled):
     """ Enable or disable the screensaver.
 
@@ -309,14 +384,16 @@ def hard_set_screensaver(disabled):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Control Panel\Desktop', 0,
                                 winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as key:
                 if disabled:
-                    value, regtype = winreg.QueryValueEx(key, "ScreenSaveActive")
-                    assert regtype == winreg.REG_SZ, 'Unexpected RegType when modifying ScreenSaveActive'
-                    hard_set_screensaver.dpms_was_enabled = (value == "1")
+                    if hard_set_screensaver.dpms_was_enabled is None:
+                        value, regtype = winreg.QueryValueEx(key, "ScreenSaveActive")
+                        assert regtype == winreg.REG_SZ, 'Unexpected RegType when modifying ScreenSaveActive'
+                        hard_set_screensaver.dpms_was_enabled = (value == "1")
                     if hard_set_screensaver.dpms_was_enabled:
                         winreg.SetValueEx(key, "ScreenSaveActive", 0, winreg.REG_SZ, "0")
                 elif hard_set_screensaver.dpms_was_enabled:
                     winreg.SetValueEx(key, "ScreenSaveActive", 0, winreg.REG_SZ, "1")
-        except (OSError, PermissionError, AssertionError):
+                    hard_set_screensaver.dpms_was_enabled = None
+        except (OSError, AssertionError):
             logger.exception(_("access denied when trying to access screen saver settings in registry!"))
 
     elif IS_POSIX:

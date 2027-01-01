@@ -1620,6 +1620,13 @@ class UI(builder.Builder):
         Args:
             disabled (`bool`): `True` if the screensaver should be disabled, otherwise enabled.
         """
+        if util.IS_WINDOWS:
+            # Gtk.Application.inhibit is a no-op on Windows
+            util.set_windows_keep_awake(disabled)
+            if not util.set_windows_screensaver(disabled):
+                util.hard_set_screensaver(disabled)
+            return
+
         if not disabled:
             if self.inhibit_cookie:
                 self.app.uninhibit(self.inhibit_cookie)
